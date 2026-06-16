@@ -1,5 +1,5 @@
 // Thread Pocket Service Worker - Sync-First
-const CACHE_NAME = 'thread-pocket-v3';
+const CACHE_NAME = 'thread-pocket-v4';
 const APP_SHELL = [
   '/tp/',
   '/tp/index.html',
@@ -33,7 +33,15 @@ self.addEventListener('activate', (event) => {
 // Fetch handler
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  
+
+  // SPA navigation: serve index.html as fallback for clean routes (/tp/a/<id>)
+  if (event.request.mode === 'navigate' && url.pathname.startsWith('/tp/')) {
+    event.respondWith(
+      fetch(event.request).catch(() => caches.match('/tp/index.html'))
+    );
+    return;
+  }
+
   // API /threads: network-first, cache response
   if (url.pathname === '/tp/api/threads' || url.pathname === '/tp/threads') {
     event.respondWith(

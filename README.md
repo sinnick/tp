@@ -62,10 +62,11 @@ location /tp/api/ {
     proxy_read_timeout 60s;
 }
 
-# Static files
+# Static files (SPA: clean article routes like /tp/a/<id> fall back to index.html)
 location /tp/ {
     alias /path/to/thread-pocket/;
     index index.html;
+    try_files $uri $uri/ /tp/index.html;
 }
 ```
 

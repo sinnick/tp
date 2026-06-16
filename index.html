@@ -458,6 +458,7 @@
                 <h1 class="header-title" id="header-title">🧵 Thread Pocket</h1>
             </div>
             <div class="controls">
+                <button class="theme-btn" id="copy-link-btn" onclick="copyArticleLink()" title="Copiar link del artículo" style="display: none;">🔗</button>
                 <button class="theme-btn" onclick="setTheme('light')">☀️</button>
                 <button class="theme-btn" onclick="setTheme('sepia')">📜</button>
                 <button class="theme-btn" onclick="setTheme('dark')">🌙</button>
@@ -513,10 +514,13 @@
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <script>
         const API_BASE = '/tp/api';
+        const BASE = '/tp';
         const CACHE_KEY = 'thread-pocket-threads';
         const SYNC_KEY = 'thread-pocket-last-sync';
         let threads = [];
         let isOffline = !navigator.onLine;
+        let currentId = null;        // tweet_id (or filename) of article open in reader
+        let initialRouted = false;   // only route from URL on first load
         
         // Register Service Worker
         if ('serviceWorker' in navigator) {
@@ -651,7 +655,8 @@
                 
                 setSyncStatus('success');
                 renderList();
-                
+                routeOnce();
+
                 console.log(`[Sync] Cached ${threads.length} articles with full content`);
             } catch (err) {
                 console.error('Sync failed:', err);
@@ -668,6 +673,7 @@
             if (cached) {
                 threads = JSON.parse(cached);
                 renderList();
+                routeOnce();
                 if (!isOffline) {
                     setSyncStatus('cached');
                 }
@@ -758,7 +764,7 @@
             countEl.textContent = `${threads.length} artículo${threads.length !== 1 ? 's' : ''} guardado${threads.length !== 1 ? 's' : ''}`;
             
             list.innerHTML = threads.map((t, i) => `
-                <li class="thread-item" onclick="showReader(${i})">
+                <li class="thread-item" onclick="showReader('${t.tweet_id || t.filename}')">
                     ${t.cover_image ? `<img src="${t.cover_image}" class="thread-item-cover" alt="Cover" loading="lazy">` : ''}
                     <div class="thread-item-header">
                         <h3>${escapeHtml(t.title || `Thread de ${t.author || 'Unknown'}`)}</h3>
@@ -780,36 +786,91 @@
             return div.innerHTML;
         }
         
-        // Show reader view
-        function showReader(index) {
-            const thread = threads[index];
+        // Show reader view (by stable id: tweet_id or filename).
+        // skipPush=true when navigating from URL/back-forward (avoid extra history entry).
+        function showReader(id, skipPush) {
+            const thread = threads.find(t => (t.tweet_id || t.filename) === id);
             if (!thread || !thread.content) {
-                showStatus('Contenido no disponible', 'error');
+                showStatus('Artículo no encontrado', 'error');
+                showList(true);
                 return;
             }
-            
+
+            currentId = id;
             document.getElementById('list-view').style.display = 'none';
             document.getElementById('reader-view').classList.add('active');
             document.getElementById('reader-content').innerHTML = marked.parse(thread.content);
-            
+
             // Update header
             document.getElementById('back-btn').classList.add('visible');
+            document.getElementById('copy-link-btn').style.display = 'inline-block';
             const title = thread.title || `Thread de ${thread.author || 'Unknown'}`;
             document.getElementById('header-title').textContent = title;
-            
+
+            if (!skipPush) {
+                history.pushState({ id }, '', BASE + '/a/' + id);
+            }
             window.scrollTo(0, 0);
         }
-        
+
         // Show list view
-        function showList() {
+        function showList(skipPush) {
+            currentId = null;
             document.getElementById('list-view').style.display = 'block';
             document.getElementById('reader-view').classList.remove('active');
-            
+
             document.getElementById('back-btn').classList.remove('visible');
+            document.getElementById('copy-link-btn').style.display = 'none';
             document.getElementById('header-title').textContent = '🧵 Thread Pocket';
-            
+
+            if (!skipPush) {
+                history.pushState({}, '', BASE + '/');
+            }
             window.scrollTo(0, 0);
         }
+
+        // Route from URL only once, after threads are first loaded.
+        function routeOnce() {
+            if (initialRouted) return;
+            initialRouted = true;
+            routeFromPath();
+        }
+
+        // Route based on current URL path (initial load + back/forward).
+        function routeFromPath() {
+            const match = location.pathname.match(/^\/tp\/a\/([^/]+)\/?$/);
+            if (match) {
+                showReader(decodeURIComponent(match[1]), true);
+            } else {
+                showList(true);
+            }
+        }
+
+        // Copy a shareable link to the open article.
+        function copyArticleLink() {
+            if (!currentId) return;
+            const link = location.origin + BASE + '/a/' + currentId;
+            const done = () => showStatus('🔗 Link copiado', 'success');
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(link).then(done).catch(() => fallbackCopy(link, done));
+            } else {
+                fallbackCopy(link, done);
+            }
+        }
+
+        function fallbackCopy(text, done) {
+            const input = document.createElement('input');
+            input.value = text;
+            input.style.position = 'fixed';
+            input.style.opacity = '0';
+            document.body.appendChild(input);
+            input.select();
+            try { document.execCommand('copy'); done(); }
+            catch (e) { showStatus('No se pudo copiar', 'error'); }
+            document.body.removeChild(input);
+        }
+
+        window.addEventListener('popstate', routeFromPath);
         
         // Enter key to save
         document.getElementById('url-input').addEventListener('keypress', (e) => {
