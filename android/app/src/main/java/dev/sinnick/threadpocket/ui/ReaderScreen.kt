@@ -1,6 +1,12 @@
 package dev.sinnick.threadpocket.ui
 
 import android.content.Intent
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Surface
+import dev.sinnick.threadpocket.data.Article
+import dev.sinnick.threadpocket.data.AudioMeta
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.lazy.LazyListState
@@ -105,7 +111,6 @@ fun ReaderScreen(app: App, player: PlayerState, id: String, job: AudioWorker.Job
     val link = MaterialTheme.colorScheme.primary
 
     val listState = rememberLazyListState()
-    val cover = a.coverImage
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -115,34 +120,19 @@ fun ReaderScreen(app: App, player: PlayerState, id: String, job: AudioWorker.Job
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             item(key = "header") {
-                if (cover != null) CoverHeader(cover, listState)
-                else Spacer(Modifier.statusBarsPadding().height(BAR_HEIGHT))
-            }
-            item(key = "meta") {
-                Column(Modifier.padding(horizontal = 20.dp).widthIn(max = 680.dp).fillMaxWidth()) {
-                    Text(
-                        a.displayTitle, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.headlineSmall,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "${a.byline} · ${a.listenMinutes} min de audio",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    ListenRow(player, id, meta != null, job, onOptions = { sheet = true })
-                    Spacer(Modifier.height(8.dp))
-                    HorizontalDivider()
-                    Spacer(Modifier.height(8.dp))
+                ArticleHeader(a, listState) {
+                    ListenCard(player, id, meta, job, onOptions = { sheet = true })
                 }
             }
+            item(key = "gap") { Spacer(Modifier.height(16.dp)) }
             items(blocks) { b ->
                 Box(Modifier.padding(horizontal = 20.dp).widthIn(max = 680.dp).fillMaxWidth()) { BlockView(b, link) }
             }
         }
 
         ReaderBar(
-            title = a.displayTitle, hasCover = cover != null, listState = listState, onBack = onBack,
+            title = a.displayTitle, byline = a.byline, subtitle = savedLine(a),
+            listState = listState, onBack = onBack,
             menu = { close ->
                 a.url?.let { u ->
                     DropdownMenuItem(
@@ -179,40 +169,67 @@ fun ReaderScreen(app: App, player: PlayerState, id: String, job: AudioWorker.Job
 
 private val BAR_HEIGHT = 64.dp
 
-/** Blurred, zoomed copy of the cover as a backdrop, with the full uncropped cover floating on it. */
+private val CARD_OVERLAP = 34.dp
+
+/**
+ * The cover is the background of a rounded header block (after Swiggy Dineout's bill header):
+ * bar and title sit on the image, and the listen card floats across its bottom edge.
+ */
 @Composable
-private fun CoverHeader(url: String, listState: LazyListState) {
-    val bg = MaterialTheme.colorScheme.background
+private fun ArticleHeader(a: Article, listState: LazyListState, card: @Composable () -> Unit) {
     fun scrolled() = if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else 0f
-    Box(Modifier.fillMaxWidth().clipToBounds()) {
-        AsyncImage(
-            url, null,
-            Modifier.matchParentSize()
-                .graphicsLayer { translationY = scrolled() * 0.5f; scaleX = 1.4f; scaleY = 1.4f }
-                .blur(40.dp),
-            contentScale = ContentScale.Crop,
-        )
+    val shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)
+    val fallback = Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, Color(0xFF0B1A2A)))
+    Box(Modifier.fillMaxWidth()) {
         Box(
-            Modifier.matchParentSize().background(
-                Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.45f),
-                    0.5f to Color.Black.copy(alpha = 0.12f),
-                    1f to bg,
+            Modifier.padding(bottom = CARD_OVERLAP).fillMaxWidth().heightIn(min = 380.dp)
+                .clip(shape).background(fallback),
+        ) {
+            a.coverImage?.let {
+                AsyncImage(
+                    it, null,
+                    // a light blur turns the cover (often full of its own text) into a backdrop for ours
+                    Modifier.matchParentSize().graphicsLayer { translationY = scrolled() * 0.45f }.blur(3.dp),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+            Box(
+                Modifier.matchParentSize().background(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.62f),
+                        0.3f to Color.Black.copy(alpha = 0.2f),
+                        0.72f to Color.Black.copy(alpha = 0.5f),
+                        1f to Color.Black.copy(alpha = 0.78f),
+                    )
                 )
             )
-        )
-        AsyncImage(
-            url, null,
-            Modifier.align(Alignment.Center)
-                .statusBarsPadding()
-                .padding(top = BAR_HEIGHT, start = 20.dp, end = 20.dp, bottom = 28.dp)
-                .widthIn(max = 680.dp).fillMaxWidth()
-                .graphicsLayer { translationY = scrolled() * 0.2f }
-                .shadow(20.dp, RoundedCornerShape(16.dp))
-                .clip(RoundedCornerShape(16.dp)),
-            contentScale = ContentScale.FillWidth,
-        )
+            Column(
+                Modifier.align(Alignment.BottomStart).statusBarsPadding()
+                    .padding(top = BAR_HEIGHT + 40.dp, start = 22.dp, end = 22.dp, bottom = CARD_OVERLAP + 26.dp)
+                    .widthIn(max = 680.dp),
+            ) {
+                Text(
+                    (if (a.isArticle) "ARTÍCULO" else "HILO") + " · ${a.listenMinutes} MIN",
+                    style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.75f),
+                    letterSpacing = 1.2.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    a.displayTitle, color = Color.White, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.headlineMedium,
+                )
+            }
+        }
+        Box(
+            Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp).widthIn(max = 680.dp).fillMaxWidth(),
+        ) { card() }
     }
+}
+
+private fun savedLine(a: Article): String {
+    val handle = a.author?.takeIf { it.startsWith("@") } ?: ""
+    val saved = runCatching { java.time.Instant.parse(a.savedAt).toEpochMilli() }.getOrNull()
+    return listOfNotNull(handle.ifBlank { null }, saved?.let { "guardado ${ago(it)}" }).joinToString(" · ")
 }
 
 /**
@@ -221,22 +238,20 @@ private fun CoverHeader(url: String, listState: LazyListState) {
  */
 @Composable
 private fun ReaderBar(
-    title: String, hasCover: Boolean, listState: LazyListState, onBack: () -> Unit,
+    title: String, byline: String, subtitle: String, listState: LazyListState, onBack: () -> Unit,
     menu: @Composable (close: () -> Unit) -> Unit,
 ) {
     val density = LocalDensity.current
-    val fadeDistance = with(density) { 160.dp.toPx() }
-    val solid by remember(hasCover) {
+    val fadeDistance = with(density) { 220.dp.toPx() }
+    val solid by remember {
         derivedStateOf {
-            when {
-                !hasCover || listState.firstVisibleItemIndex > 0 -> 1f
-                else -> (listState.firstVisibleItemScrollOffset / fadeDistance).coerceIn(0f, 1f)
-            }
+            if (listState.firstVisibleItemIndex > 0) 1f
+            else (listState.firstVisibleItemScrollOffset / fadeDistance).coerceIn(0f, 1f)
         }
     }
     val dark = isSystemInDarkTheme()
     val activity = LocalActivity.current
-    val lightIcons = hasCover && solid < 0.5f
+    val lightIcons = solid < 0.5f
     DisposableEffect(lightIcons, dark) {
         val ctrl = activity?.let { WindowCompat.getInsetsController(it.window, it.window.decorView) }
         ctrl?.isAppearanceLightStatusBars = !dark && !lightIcons
@@ -252,11 +267,19 @@ private fun ReaderBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BarButton(Icons.AutoMirrored.Rounded.ArrowBack, "Volver", solid, tint, onBack)
-            Text(
-                title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f).padding(horizontal = 12.dp)
-                    .graphicsLayer { alpha = ((solid - 0.6f) / 0.4f).coerceIn(0f, 1f) },
-            )
+            Box(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Column(Modifier.graphicsLayer { alpha = 1f - (solid / 0.5f).coerceIn(0f, 1f) }) {
+                    Text(byline, color = Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (subtitle.isNotBlank()) Text(
+                        subtitle, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.graphicsLayer { alpha = ((solid - 0.6f) / 0.4f).coerceIn(0f, 1f) },
+                )
+            }
             Box {
                 BarButton(Icons.Rounded.MoreVert, "Más", solid, tint) { open = true }
                 DropdownMenu(open, { open = false }) { menu { open = false } }
@@ -273,37 +296,58 @@ private fun BarButton(icon: ImageVector, label: String, solid: Float, tint: Colo
     ) { Icon(icon, label, tint = tint) }
 }
 
+/** Floating card on the header's edge: listen, download, or follow the download. */
 @Composable
-private fun ListenRow(player: PlayerState, id: String, downloaded: Boolean, job: AudioWorker.Job?, onOptions: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        when {
-            job?.active == true -> {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        if (job.waitingForNetwork && job.progress == 0f) "En cola, esperando conexión…" else "Generando audio… ${(job.progress * 100).toInt()}%",
-                        style = MaterialTheme.typography.bodyMedium,
+private fun ListenCard(player: PlayerState, id: String, meta: AudioMeta?, job: AudioWorker.Job?, onOptions: () -> Unit) {
+    val ctx = LocalContext.current
+    val active = job?.active == true
+    val playing = player.currentId == id && player.isPlaying
+    val primary = MaterialTheme.colorScheme.primary
+    Surface(
+        onClick = { if (meta != null) player.playOrToggle(id) else if (!active) onOptions() },
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 10.dp,
+        modifier = Modifier.fillMaxWidth().height(CARD_OVERLAP * 2),
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(44.dp).clip(CircleShape).background(primary), contentAlignment = Alignment.Center) {
+                when {
+                    active -> CircularProgressIndicator(
+                        progress = { job!!.progress.coerceAtLeast(0.03f) }, color = MaterialTheme.colorScheme.onPrimary,
+                        trackColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.25f),
+                        strokeWidth = 3.dp, modifier = Modifier.size(28.dp),
                     )
-                    Spacer(Modifier.height(6.dp))
-                    LinearProgressIndicator(progress = { job.progress }, modifier = Modifier.fillMaxWidth())
+                    meta != null -> Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = MaterialTheme.colorScheme.onPrimary)
+                    else -> Icon(Icons.Rounded.ArrowDownward, null, tint = MaterialTheme.colorScheme.onPrimary)
                 }
-                val ctx = LocalContext.current
-                TextButton(onClick = { AudioWorker.cancel(ctx, id) }) { Text("Cancelar") }
             }
-            downloaded -> {
-                val playing = player.currentId == id && player.isPlaying
-                Button(onClick = { player.playOrToggle(id) }) {
-                    Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, Modifier.size(20.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (playing) "Pausar" else "Escuchar")
-                }
-                TextButton(onClick = onOptions) { Text("Descarga") }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    when {
+                        active && job!!.waitingForNetwork && job.progress == 0f -> "Esperando conexión…"
+                        active -> "Generando audio · ${(job!!.progress * 100).toInt()}%"
+                        meta != null -> if (playing) "Escuchando" else "Escuchar"
+                        job?.error != null -> "Reintentar audio"
+                        else -> "Descargar audio"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    when {
+                        active -> if (job!!.engine == AudioMeta.ENGINE_ELEVEN) "ElevenLabs" else "Voz del teléfono"
+                        meta != null -> "Descargado · ${meta.engineLabel}"
+                        job?.error != null -> job.error
+                        else -> "Para escuchar sin conexión"
+                    },
+                    style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (job?.error != null && meta == null && !active) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            else -> {
-                OutlinedButton(onClick = onOptions) {
-                    Icon(Icons.Rounded.ArrowDownward, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (job?.error != null) "Reintentar audio" else "Descargar audio")
-                }
+            when {
+                active -> TextButton(onClick = { AudioWorker.cancel(ctx, id) }) { Text("Cancelar") }
+                meta != null -> IconButton(onClick = onOptions) { Icon(Icons.Rounded.MoreHoriz, "Opciones de la descarga") }
             }
         }
     }
