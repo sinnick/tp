@@ -63,6 +63,13 @@ function quoteLines(text, depth) {
     return text.split('\n').map(l => (prefix + l).trimEnd()).join('\n');
 }
 
+// X prefixes replies with "@who @else"; the nesting already shows who they answer.
+function stripLeadingMentions(text) {
+    const s = (text || '').trim();
+    const stripped = s.replace(/^(?:@\w+[\s,]+)+/, '');
+    return stripped.trim() ? stripped : s;
+}
+
 function replyMarkdown(n, depth, chainLength) {
     const t = n.tweet;
     const name = (t.author?.name || t.author?.username || '').replace(/\*/g, '');
@@ -71,7 +78,7 @@ function replyMarkdown(n, depth, chainLength) {
     if (depth === 1 && chainLength > 1 && n.parentIndex > 0) meta.push(`sobre el tweet ${n.parentIndex + 1}`);
     const header = `**${name}** (@${t.author?.username || '?'})` + (meta.length ? ' · ' + meta.join(' · ') : '');
 
-    let md = quoteLines(header, depth) + '\n' + quoteLines('', depth) + '\n' + quoteLines((t.text || '').trim(), depth);
+    let md = quoteLines(header, depth) + '\n' + quoteLines('', depth) + '\n' + quoteLines(stripLeadingMentions(t.text), depth);
     for (const c of n.children) {
         md += '\n' + quoteLines('', depth) + '\n' + replyMarkdown(c, depth + 1, chainLength);
     }
