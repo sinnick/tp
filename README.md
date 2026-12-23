@@ -88,6 +88,33 @@ Environment=NODE_ENV=production
 WantedBy=multi-user.target
 ```
 
+## Android app (`android/`)
+
+Native Kotlin app (Compose + Media3) that syncs the same server, keeps every article
+on the phone for offline reading, and turns any article into audio on demand.
+
+- Audio is generated only when you tap **Descargar audio** inside an article, and is
+  stored on the phone (`files/audio/`), like Spotify downloads.
+- Two engines: ElevenLabs (natural voices, spends credits; the sheet shows the
+  estimate and your balance) or the phone's own TTS (free, works offline).
+- Background playback with lock-screen and Bluetooth controls, resume position per
+  article, speed control, and Android Auto (media app).
+
+Build and install on a USB-connected phone:
+
+```bash
+cd android
+# local.properties (gitignored):
+#   sdk.dir=/path/to/Android/sdk
+#   tp.baseUrl=https://your-host/tp/
+#   elevenlabs.key=sk_...        # optional default; can also be set in Ajustes
+./gradlew :app:assembleRelease
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
+
+Android Auto only lists sideloaded media apps after enabling **Unknown sources** in
+Android Auto's developer settings (tap the version 10 times to unlock them).
+
 ## API
 
 - `GET /threads` - List saved threads

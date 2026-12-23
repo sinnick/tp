@@ -1,0 +1,2 @@
+-keep class dev.sinnick.threadpocket.data.** { *; }
+-dontwarn org.slf4j.**
