@@ -262,6 +262,26 @@
             color: var(--accent);
         }
         
+        .reader-content blockquote {
+            border-left: 3px solid var(--border);
+            padding: 0.2rem 0 0.2rem 1rem;
+            margin: 0 0 1.25rem;
+            font-size: 0.95em;
+        }
+        
+        .reader-content blockquote blockquote {
+            margin: 0.75rem 0 0;
+        }
+        
+        .reader-content blockquote p {
+            margin-bottom: 0.6rem;
+        }
+        
+        .reader-content blockquote p:first-child {
+            font-size: 0.85em;
+            opacity: 0.75;
+        }
+        
         .reader-content img {
             max-width: 100%;
             height: auto;
@@ -345,6 +365,16 @@
         
         .save-btn:hover {
             opacity: 0.9;
+        }
+        
+        .replies-toggle {
+            display: flex;
+            align-items: center;
+            gap: 0.4rem;
+            margin: -0.5rem 0 1rem;
+            font-size: 0.9rem;
+            opacity: 0.8;
+            cursor: pointer;
         }
         
         .save-btn:disabled {
@@ -488,6 +518,10 @@
                     <input type="text" id="url-input" placeholder="Pegar URL de Twitter/X..." class="url-input">
                     <button class="save-btn" onclick="saveThread()">Guardar</button>
                 </div>
+                <label class="replies-toggle">
+                    <input type="checkbox" id="with-replies">
+                    Incluir respuestas
+                </label>
             </div>
             
             <div id="status-msg" class="status-msg"></div>
@@ -698,15 +732,17 @@
                 return;
             }
             
+            const replies = document.getElementById('with-replies').checked;
+            
             btn.disabled = true;
             btn.textContent = 'Guardando...';
-            showStatus('Obteniendo thread...', 'loading');
+            showStatus(replies ? 'Obteniendo thread y respuestas (puede tardar un minuto)...' : 'Obteniendo thread...', 'loading');
             
             try {
                 const res = await fetch(API_BASE + '/save', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ url })
+                    body: JSON.stringify({ url, replies })
                 });
                 
                 const data = await res.json();
@@ -715,7 +751,8 @@
                     throw new Error(data.error || 'Error al guardar');
                 }
                 
-                showStatus(`✅ Guardado: ${data.tweetCount} tweets de @${data.author}`, 'success');
+                const extra = data.replyCount ? ` y ${data.replyCount} respuestas` : '';
+                showStatus(`✅ Guardado: ${data.tweetCount} tweets de @${data.author}${extra}`, 'success');
                 input.value = '';
                 
                 // Re-sync to get the new article
@@ -871,6 +908,11 @@
         }
 
         window.addEventListener('popstate', routeFromPath);
+        
+        // Remember the replies toggle (share.html reads it too)
+        const repliesBox = document.getElementById('with-replies');
+        repliesBox.checked = localStorage.getItem('thread-pocket-replies') === '1';
+        repliesBox.addEventListener('change', () => localStorage.setItem('thread-pocket-replies', repliesBox.checked ? '1' : '0'));
         
         // Enter key to save
         document.getElementById('url-input').addEventListener('keypress', (e) => {

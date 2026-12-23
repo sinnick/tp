@@ -1,5 +1,5 @@
 // Thread Pocket Service Worker - Sync-First
-const CACHE_NAME = 'thread-pocket-v4';
+const CACHE_NAME = 'thread-pocket-v5';
 const APP_SHELL = [
   '/tp/',
   '/tp/index.html',

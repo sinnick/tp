@@ -15,11 +15,15 @@ data class Article(
     val title: String? = null,
     @SerialName("cover_image") val coverImage: String? = null,
     @SerialName("saved_at") val savedAt: String? = null,
+    /** Number of replies saved with the thread (only when saved "con respuestas"). */
+    val replies: String? = null,
     val content: String = "",
 ) {
     val id: String get() = tweetId?.takeIf { it.isNotBlank() } ?: filename.removeSuffix(".md")
 
     val isArticle: Boolean get() = type == "article"
+
+    val replyCount: Int get() = replies?.toIntOrNull() ?: 0
 
     val byline: String get() = authorName?.takeIf { it.isNotBlank() } ?: author ?: ""
 
