@@ -116,7 +116,7 @@
                 const res = await fetch(API_BASE + '/save', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ url })
+                    body: JSON.stringify({ url, replies: localStorage.getItem('thread-pocket-replies') === '1' })
                 });
                 
                 const data = await res.json();
@@ -135,7 +135,7 @@
             document.getElementById('content').innerHTML = `
                 <div class="icon">✅</div>
                 <div class="status success">Thread saved!</div>
-                <div class="detail">${data.tweetCount} tweets from @${data.author}</div>
+                <div class="detail">${data.tweetCount} tweets from @${data.author}${data.replyCount ? ` + ${data.replyCount} replies` : ''}</div>
                 <a href="/tp/" class="btn">Open Thread Pocket</a>
             `;
             

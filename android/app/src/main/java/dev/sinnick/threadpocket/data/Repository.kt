@@ -85,12 +85,14 @@ class Repository(
     }
 
     /** Asks the server to fetch and store a new X/Twitter URL. */
-    suspend fun save(url: String): Result<String> = withContext(Dispatchers.IO) {
+    /** Saves a link on the server. With [replies] the server pages through the whole conversation (slow). */
+    suspend fun save(url: String, replies: Boolean = false): Result<SaveResult> = withContext(Dispatchers.IO) {
         try {
-            val payload = buildJsonObject { put("url", url) }.toString()
+            val payload = buildJsonObject { put("url", url); put("replies", replies) }.toString()
             val req = Request.Builder().url(settings.apiBase + "save")
                 .post(payload.toRequestBody("application/json".toMediaType())).build()
-            val text = http.newCall(req).execute().use { r ->
+            val client = if (replies) http.newBuilder().readTimeout(150, TimeUnit.SECONDS).build() else http
+            val text = client.newCall(req).execute().use { r ->
                 val b = r.body?.string().orEmpty()
                 if (!r.isSuccessful) {
                     val msg = runCatching { json.parseToJsonElement(b).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()
@@ -98,9 +100,11 @@ class Repository(
                 }
                 b
             }
-            val name = runCatching { json.parseToJsonElement(text).jsonObject["authorName"]?.jsonPrimitive?.content }.getOrNull()
+            val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+            val name = obj?.get("authorName")?.jsonPrimitive?.content.orEmpty()
+            val count = obj?.get("replyCount")?.jsonPrimitive?.content?.toIntOrNull() ?: 0
             sync()
-            Result.success(name ?: "")
+            Result.success(SaveResult(name, count))
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -137,4 +141,12 @@ class Repository(
             )
         }
     }
+}
+
+data class SaveResult(val authorName: String, val replyCount: Int) {
+    val message: String
+        get() = buildString {
+            append(if (authorName.isBlank()) "Guardado" else "Guardado: $authorName")
+            if (replyCount > 0) append(" con $replyCount respuestas")
+        }
 }

@@ -6,6 +6,7 @@ const http = require('http');
 const { execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { buildConversation, repliesMarkdown } = require('./conversation');
 
 const PORT = 3004;
 const THREADS_DIR = path.join(__dirname, 'threads');
@@ -56,7 +57,7 @@ const server = http.createServer((req, res) => {
         req.on('data', chunk => body += chunk);
         req.on('end', () => {
             try {
-                const { url } = JSON.parse(body);
+                const { url, replies: withReplies } = JSON.parse(body);
                 if (!url) {
                     res.writeHead(400, { 'Content-Type': 'application/json' });
                     res.end(JSON.stringify({ error: 'URL required' }));
@@ -97,6 +98,7 @@ const server = http.createServer((req, res) => {
                 let tweets;
                 let articleData = null;
                 let coverImage = null;
+                let conversation = null;
                 
                 if (isArticle) {
                     // For articles, parse the full article content with images
@@ -106,6 +108,12 @@ const server = http.createServer((req, res) => {
                         articleData = parseArticleContent(rawArticle);
                         coverImage = rawArticle.cover_media?.media_info?.original_img_url;
                     }
+                } else if (withReplies) {
+                    // Whole conversation: page through it so replies come along
+                    const all = fetchConversation(tweetId, env);
+                    conversation = buildConversation(all, tweetId);
+                    tweets = conversation.chain;
+                    if (!tweets.length) throw new Error('No pude leer la conversación');
                 } else {
                     // For threads, fetch the full thread
                     const threadResult = execSync(`bird thread ${tweetId} --json`, { 
@@ -139,6 +147,7 @@ url: "https://x.com/${author}/status/${tweetId}"
 type: "${isArticle ? 'article' : 'thread'}"
 ${articleTitle ? `title: "${articleTitle.replace(/"/g, '\\"')}"` : ''}
 ${coverImage ? `cover_image: "${coverImage}"` : ''}
+${conversation ? `replies: "${conversation.replyCount}"` : ''}
 saved_at: "${new Date().toISOString()}"
 ---
 
@@ -158,6 +167,7 @@ saved_at: "${new Date().toISOString()}"
                     for (const tweet of tweets) {
                         md += `${tweet.text || ''}\n\n---\n\n`;
                     }
+                    if (conversation) md += repliesMarkdown(conversation);
                 }
 
                 fs.writeFileSync(filepath, md);
@@ -168,7 +178,8 @@ saved_at: "${new Date().toISOString()}"
                     filename,
                     author,
                     authorName,
-                    tweetCount: tweets.length
+                    tweetCount: tweets.length,
+                    replyCount: conversation ? conversation.replyCount : 0
                 }));
 
             } catch (err) {
@@ -205,6 +216,25 @@ saved_at: "${new Date().toISOString()}"
     res.writeHead(404);
     res.end('Not found');
 });
+
+// Up to 10 pages of the conversation (the root plus replies). bird exits non-zero when a
+// later page fails but still prints what it got, so keep that partial result.
+function fetchConversation(tweetId, env) {
+    let out;
+    try {
+        out = execSync(`bird thread ${tweetId} --max-pages 10 --delay 700 --json`, {
+            env,
+            encoding: 'utf-8',
+            timeout: 120000,
+            maxBuffer: 64 * 1024 * 1024
+        });
+    } catch (err) {
+        if (!err.stdout || !err.stdout.trim()) throw err;
+        out = err.stdout;
+    }
+    const parsed = JSON.parse(out);
+    return Array.isArray(parsed) ? parsed : (parsed.tweets || []);
+}
 
 function parseFrontmatter(content) {
     const match = content.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);

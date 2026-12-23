@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -209,7 +211,8 @@ private fun ArticleHeader(a: Article, listState: LazyListState, card: @Composabl
                     .widthIn(max = 680.dp),
             ) {
                 Text(
-                    (if (a.isArticle) "ARTÍCULO" else "HILO") + " · ${a.listenMinutes} MIN",
+                    (if (a.isArticle) "ARTÍCULO" else "HILO") +
+                        (if (a.replyCount > 0) " · ${a.replyCount} RESPUESTAS" else "") + " · ${a.listenMinutes} MIN",
                     style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.75f),
                     letterSpacing = 1.2.sp,
                 )
@@ -360,6 +363,8 @@ sealed interface Block {
     data class Para(val text: String) : Block
     data class Image(val url: String) : Block
     data class Quote(val text: String) : Block
+    /** A reply saved with the thread; [depth] 1 answers the author, 2 answers that reply, etc. */
+    data class Reply(val depth: Int, val name: String, val handle: String, val meta: String, val text: String) : Block
     data class Item(val marker: String, val text: String) : Block
     data object Rule : Block
 }
@@ -369,10 +374,40 @@ fun parseMarkdown(md: String, skipImage: String? = null): List<Block> {
     val para = mutableListOf<String>()
     var skippedTitle = false
     var n = 0
-    fun flush() { if (para.isNotEmpty()) { out += Block.Para(para.joinToString("\n")); para.clear() } }
+    // Reply being collected: "> **Name** (@handle) · meta" then "> text" lines at the same depth.
+    var reply: Block.Reply? = null
+    val replyText = StringBuilder()
+    fun flushReply() {
+        reply?.let { out += it.copy(text = replyText.toString().trim()) }
+        reply = null; replyText.clear()
+    }
+    fun flush() {
+        flushReply()
+        if (para.isNotEmpty()) { out += Block.Para(para.joinToString("\n")); para.clear() }
+    }
     for (raw in md.lineSequence()) {
         val line = raw.trimEnd()
         val t = line.trim()
+        if (t.startsWith(">")) {
+            val prefix = quotePrefix.find(t)!!.value
+            val depth = prefix.count { it == '>' }
+            val body = t.substring(prefix.length).trim()
+            val header = replyHeader.matchEntire(body)
+            when {
+                header != null -> {
+                    flush()
+                    val (name, handle, meta) = header.destructured
+                    reply = Block.Reply(depth, name, handle, meta.trim().removePrefix("·").trim(), "")
+                }
+                reply != null && depth == reply!!.depth ->
+                    if (body.isEmpty()) replyText.append("\n\n")
+                    else replyText.append(if (replyText.isEmpty() || replyText.endsWith("\n")) "" else "\n").append(body)
+                reply != null -> {} // a blank "> >" spacer before a nested reply
+                body.isNotEmpty() -> { flush(); out += Block.Quote(body) }
+            }
+            continue
+        }
+        if (reply != null) flushReply()
         when {
             t.isEmpty() -> flush()
             t == "---" || t == "***" -> { flush(); if (out.isNotEmpty() && out.last() != Block.Rule) out += Block.Rule }
@@ -388,7 +423,6 @@ fun parseMarkdown(md: String, skipImage: String? = null): List<Block> {
                 val url = Regex("\\(([^)\\s]+)\\)").find(t)!!.groupValues[1]
                 if (url != skipImage) out += Block.Image(url) // the cover is already shown in the header
             }
-            t.startsWith(">") -> { flush(); out += Block.Quote(t.trimStart('>').trim()) }
             Regex("^[-*+]\\s+").containsMatchIn(t) -> { flush(); out += Block.Item("•", t.replaceFirst(Regex("^[-*+]\\s+"), "")) }
             Regex("^\\d+[.)]\\s+").containsMatchIn(t) -> {
                 flush(); n = if (out.lastOrNull() is Block.Item) n + 1 else 1
@@ -401,6 +435,9 @@ fun parseMarkdown(md: String, skipImage: String? = null): List<Block> {
     while (out.firstOrNull() == Block.Rule) out.removeAt(0)
     return out
 }
+
+private val quotePrefix = Regex("^(?:>\\s?)+")
+private val replyHeader = Regex("^\\*\\*(.+?)\\*\\*\\s*\\(@(\\w+)\\)(.*)$")
 
 private val inlineToken = Regex("\\*\\*(.+?)\\*\\*|\\*(.+?)\\*|\\[([^]]+)]\\(([^)]+)\\)|(https?://\\S+)")
 
@@ -441,6 +478,30 @@ private fun BlockView(b: Block, link: androidx.compose.ui.graphics.Color) {
                 inline(b.text, link), style = body.copy(fontStyle = FontStyle.Italic),
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp),
             )
+        }
+        is Block.Reply -> Row(
+            Modifier.padding(start = (16 * (b.depth - 1)).dp, top = if (b.depth == 1) 14.dp else 6.dp, bottom = 4.dp)
+                .height(IntrinsicSize.Min),
+        ) {
+            Box(
+                Modifier.width(2.dp).fillMaxHeight().clip(RoundedCornerShape(1.dp))
+                    .background(if (b.depth == 1) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant),
+            )
+            Column(Modifier.padding(start = 12.dp)) {
+                Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)) { append(b.name) }
+                        append("  @${b.handle}")
+                        if (b.meta.isNotEmpty()) append(" · ${b.meta}")
+                    },
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    inline(b.text, link), style = body.copy(fontSize = 16.sp, lineHeight = 25.sp),
+                    modifier = Modifier.padding(top = 3.dp),
+                )
+            }
         }
         is Block.Item -> Row(Modifier.padding(vertical = 3.dp)) {
             Text(b.marker, style = body, modifier = Modifier.width(28.dp))

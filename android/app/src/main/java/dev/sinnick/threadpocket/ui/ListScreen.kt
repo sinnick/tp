@@ -31,6 +31,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -63,13 +64,12 @@ import kotlinx.coroutines.launch
 @Composable
 fun ListScreen(
     app: App, player: PlayerState, jobs: Map<String, AudioWorker.Job>, snackbar: SnackbarHostState,
-    onOpen: (String) -> Unit, onSettings: () -> Unit,
+    onOpen: (String) -> Unit, onSettings: () -> Unit, onAdd: () -> Unit,
 ) {
     val articles by app.repo.articles.collectAsStateWithLifecycle()
     val metas by app.audio.metas.collectAsStateWithLifecycle()
     val syncing by app.repo.syncing.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableIntStateOf(0) }
-    var adding by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     val shown = if (filter == 1) articles.filter { metas.containsKey(it.id) || jobs[it.id]?.active == true } else articles
@@ -119,20 +119,11 @@ fun ListScreen(
             }
         }
         FloatingActionButton(
-            onClick = { adding = true },
+            onClick = onAdd,
             modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
         ) { Icon(Icons.Rounded.Add, "Guardar link") }
     }
 
-    if (adding) AddUrlDialog(onDismiss = { adding = false }) { url ->
-        adding = false
-        scope.launch {
-            snackbar.showSnackbar("Guardando…")
-            app.repo.save(url)
-                .onSuccess { snackbar.showSnackbar("Guardado") }
-                .onFailure { snackbar.showSnackbar("No se pudo guardar: ${it.message}") }
-        }
-    }
 }
 
 @Composable
@@ -191,18 +182,39 @@ private fun ArticleRow(
 }
 
 @Composable
-private fun AddUrlDialog(onDismiss: () -> Unit, onSave: (String) -> Unit) {
-    var url by remember { mutableStateOf("") }
+fun AddUrlDialog(
+    initialUrl: String, initialReplies: Boolean,
+    onDismiss: () -> Unit, onSave: (url: String, replies: Boolean) -> Unit,
+) {
+    var url by remember { mutableStateOf(initialUrl) }
+    var replies by remember { mutableStateOf(initialReplies) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Guardar hilo o artículo") },
         text = {
-            OutlinedTextField(
-                url, { url = it }, label = { Text("Link de X") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            )
+            Column {
+                OutlinedTextField(
+                    url, { url = it }, label = { Text("Link de X") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                )
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { replies = !replies }
+                        .padding(top = 14.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Incluir respuestas", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "Las más votadas, anidadas. Tarda hasta un minuto.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(replies, { replies = it })
+                }
+            }
         },
-        confirmButton = { TextButton(onClick = { onSave(url.trim()) }, enabled = url.isNotBlank()) { Text("Guardar") } },
+        confirmButton = { TextButton(onClick = { onSave(url.trim(), replies) }, enabled = url.isNotBlank()) { Text("Guardar") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }

@@ -35,6 +35,11 @@ class Settings(context: Context) {
         get() = prefs.getFloat("speed", 1f)
         set(v) = prefs.edit { putFloat("speed", v) }
 
+    /** Last choice of the "Incluir respuestas" toggle when saving. */
+    var withReplies: Boolean
+        get() = prefs.getBoolean("withReplies", false)
+        set(v) = prefs.edit { putBoolean("withReplies", v) }
+
     var lastSync: Long
         get() = prefs.getLong("lastSync", 0L)
         set(v) = prefs.edit { putLong("lastSync", v) }

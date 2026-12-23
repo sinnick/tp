@@ -9,6 +9,8 @@ object TextCleaner {
     private val metaLine = Regex("^\\*[^*]+\\*\\s*·\\s*\\[.*")
     private val listMarker = Regex("^(?:[-*+]|\\d+[.)])\\s+")
     private val spaces = Regex("[ \\t]+")
+    private val quotePrefix = Regex("^(?:>\\s?)+")
+    private val replyHeader = Regex("^\\*\\*(.+?)\\*\\*\\s*\\(@(\\w+)\\).*$")
 
     fun forSpeech(a: Article): String {
         val out = StringBuilder()
@@ -37,7 +39,16 @@ object TextCleaner {
                 out.append(sentence(inline(h))).append("\n\n")
                 continue
             }
-            if (line.startsWith(">")) line = line.trimStart('>').trim()
+            if (line.startsWith(">")) {
+                line = quotePrefix.replace(line, "").trim()
+                if (line.isEmpty()) { flush(); continue }
+                val reply = replyHeader.matchEntire(line)
+                if (reply != null) {
+                    flush()
+                    out.append("Responde ").append(sentence(inline(reply.groupValues[1]))).append("\n\n")
+                    continue
+                }
+            }
             if (listMarker.containsMatchIn(line)) {
                 flush()
                 out.append(sentence(inline(listMarker.replace(line, "")))).append("\n")

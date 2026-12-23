@@ -9,6 +9,7 @@ Save Twitter/X threads and articles for distraction-free reading.
 - 🌙 Light / Sepia / Dark themes
 - 💾 Stored as Markdown files
 - 🗑️ Delete threads you've finished
+- 💬 Optional "Incluir respuestas" toggle: also saves the top replies, nested (up to 60 direct replies, 5 per reply, 3 levels deep, ranked by likes; `POST /save` with `{ "url", "replies": true }`)
 
 ## Setup
 
@@ -59,7 +60,7 @@ location /tp/api/ {
     proxy_pass http://127.0.0.1:3004/;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
-    proxy_read_timeout 60s;
+    proxy_read_timeout 150s;  # saving with replies pages through the conversation
 }
 
 # Static files (SPA: clean article routes like /tp/a/<id> fall back to index.html)
