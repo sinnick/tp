@@ -7,6 +7,7 @@ const { execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { buildConversation, repliesMarkdown } = require('./conversation');
+const { parseArticleContent } = require('./article');
 
 const PORT = 3004;
 const THREADS_DIR = path.join(__dirname, 'threads');
@@ -105,7 +106,7 @@ const server = http.createServer((req, res) => {
                     tweets = [singleTweet];
                     const rawArticle = singleTweet._raw?.article?.article_results?.result;
                     if (rawArticle) {
-                        articleData = parseArticleContent(rawArticle);
+                        articleData = parseArticleContent(rawArticle, id => readTweet(id, env));
                         coverImage = rawArticle.cover_media?.media_info?.original_img_url;
                     }
                 } else if (withReplies) {
@@ -236,6 +237,17 @@ function fetchConversation(tweetId, env) {
     return Array.isArray(parsed) ? parsed : (parsed.tweets || []);
 }
 
+// One tweet by id (quoted tweets inside articles); null if it was deleted or can't be read.
+function readTweet(id, env) {
+    if (!/^\d+$/.test(id)) return null;
+    try {
+        // --json-full: the raw payload carries the author's avatar
+        return JSON.parse(execSync(`bird read ${id} --json-full`, { env, encoding: 'utf-8', timeout: 30000, maxBuffer: 32 * 1024 * 1024 }));
+    } catch {
+        return null;
+    }
+}
+
 function parseFrontmatter(content) {
     const match = content.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
     if (!match) return { meta: {}, content };
@@ -249,104 +261,6 @@ function parseFrontmatter(content) {
     });
     
     return { meta, content: match[2] };
-}
-
-// Parse Twitter Article content_state to markdown with images
-function parseArticleContent(article) {
-    if (!article.content_state) return null;
-    
-    const { blocks, entityMap } = article.content_state;
-    if (!blocks) return null;
-    
-    // Build media ID to URL map
-    const mediaMap = {};
-    if (article.media_entities) {
-        for (const media of article.media_entities) {
-            if (media.media_id && media.media_info?.original_img_url) {
-                mediaMap[media.media_id] = media.media_info.original_img_url;
-            }
-        }
-    }
-    
-    // Build entity key to media URL map
-    const entityMediaMap = {};
-    if (entityMap) {
-        for (const entity of entityMap) {
-            if (entity.value?.type === 'MEDIA' && entity.value?.data?.mediaItems) {
-                const mediaId = entity.value.data.mediaItems[0]?.mediaId;
-                if (mediaId && mediaMap[mediaId]) {
-                    entityMediaMap[entity.key] = mediaMap[mediaId];
-                }
-            }
-        }
-    }
-    
-    let md = '';
-    
-    for (const block of blocks) {
-        const text = block.text || '';
-        
-        switch (block.type) {
-            case 'header-one':
-                md += `# ${text}\n\n`;
-                break;
-            case 'header-two':
-                md += `## ${text}\n\n`;
-                break;
-            case 'header-three':
-                md += `### ${text}\n\n`;
-                break;
-            case 'blockquote':
-                md += `> ${text}\n\n`;
-                break;
-            case 'unordered-list-item':
-                md += `- ${text}\n`;
-                break;
-            case 'ordered-list-item':
-                md += `1. ${text}\n`;
-                break;
-            case 'atomic':
-                // This is usually an image - find the entity
-                if (block.entityRanges && block.entityRanges.length > 0) {
-                    const entityKey = block.entityRanges[0].key.toString();
-                    const imageUrl = entityMediaMap[entityKey];
-                    if (imageUrl) {
-                        md += `\n![](${imageUrl})\n\n`;
-                    }
-                }
-                break;
-            case 'unstyled':
-            default:
-                if (text.trim()) {
-                    // Apply inline styles
-                    let styledText = text;
-                    if (block.inlineStyleRanges) {
-                        // Sort by offset descending to apply from end to start
-                        const styles = [...block.inlineStyleRanges].sort((a, b) => b.offset - a.offset);
-                        for (const style of styles) {
-                            const start = style.offset;
-                            const end = style.offset + style.length;
-                            const segment = styledText.substring(start, end);
-                            let styled = segment;
-                            
-                            if (style.style === 'BOLD') {
-                                styled = `**${segment}**`;
-                            } else if (style.style === 'ITALIC' || style.style === 'Italic') {
-                                styled = `*${segment}*`;
-                            }
-                            
-                            styledText = styledText.substring(0, start) + styled + styledText.substring(end);
-                        }
-                    }
-                    md += `${styledText}\n\n`;
-                } else {
-                    md += '\n';
-                }
-                break;
-        }
-    }
-    
-    return md;
 }
 
 server.listen(PORT, () => {

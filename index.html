@@ -330,6 +330,105 @@
             border-radius: 3px;
             font-size: 0.9em;
         }
+        
+        .reader-content pre {
+            background: var(--border);
+            border-radius: 8px;
+            padding: 0.9rem 1rem;
+            margin: 0 0 1.5rem;
+            overflow-x: auto;
+            font-size: 0.8rem;
+            line-height: 1.45;
+        }
+        
+        .code-wrap {
+            position: relative;
+        }
+        
+        .copy-code {
+            position: absolute;
+            top: 0.4rem;
+            right: 0.4rem;
+            padding: 0.2rem 0.6rem;
+            font-size: 0.75rem;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            background: var(--bg);
+            color: var(--text-muted);
+            cursor: pointer;
+            opacity: 0.85;
+        }
+        
+        .reader-content blockquote.tweet-card {
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 0.85rem 1rem 0.9rem;
+            margin: 0 0 1.5rem;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-size: 0.92rem;
+            line-height: 1.45;
+        }
+        
+        .reader-content blockquote.tweet-card blockquote.tweet-card {
+            margin: 0.6rem 0 0;
+            padding: 0.7rem 0.85rem;
+            font-size: 0.88rem;
+        }
+        
+        .reader-content .tweet-card p {
+            margin: 0 0 0.55rem;
+        }
+        
+        .reader-content .tweet-card p:last-child {
+            margin-bottom: 0;
+        }
+        
+        .reader-content .tweet-card p.tweet-head {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 0.35rem;
+            font-size: 0.88rem;
+            opacity: 1;
+            margin-bottom: 0.5rem;
+        }
+        
+        .reader-content .tweet-head a {
+            color: var(--text-muted);
+            text-decoration: none;
+        }
+        
+        .reader-content .tweet-card img.avatar {
+            width: 32px;
+            height: 32px;
+            max-height: none;
+            border-radius: 50%;
+            margin: 0 0.25rem 0 0;
+            object-fit: cover;
+            display: inline-block;
+        }
+        
+        .reader-content .tweet-card img:not(.avatar) {
+            width: 100%;
+            max-height: 360px;
+            object-fit: cover;
+            border-radius: 12px;
+            margin: 0.25rem 0 0;
+        }
+        
+        .reader-content .tweet-card p.tweet-label {
+            font-size: 0.75rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+        }
+        
+        .reader-content pre code {
+            background: none;
+            padding: 0;
+            font-size: inherit;
+            white-space: pre;
+        }
 
         .save-form {
             display: flex;
@@ -836,7 +935,9 @@
             currentId = id;
             document.getElementById('list-view').style.display = 'none';
             document.getElementById('reader-view').classList.add('active');
-            document.getElementById('reader-content').innerHTML = marked.parse(thread.content);
+            const readerEl = document.getElementById('reader-content');
+            readerEl.innerHTML = marked.parse(thread.content);
+            enhanceReader(readerEl);
 
             // Update header
             document.getElementById('back-btn').classList.add('visible');
@@ -908,6 +1009,42 @@
         }
 
         window.addEventListener('popstate', routeFromPath);
+        
+        // Quoted tweets ("> ![](avatar) **Name** [@handle](url) · date") become cards,
+        // and code blocks get a copy button, like X's article view.
+        function enhanceReader(root) {
+            root.querySelectorAll('blockquote').forEach(bq => {
+                const head = bq.firstElementChild;
+                if (!head || head.tagName !== 'P') return;
+                const kids = [...head.children];
+                const strong = kids.find(k => k.tagName === 'STRONG');
+                const link = kids.find(k => k.tagName === 'A' && /\/status\/\d+/.test(k.href));
+                if (!strong || !link || kids.indexOf(link) < kids.indexOf(strong)) return;
+                bq.classList.add('tweet-card');
+                head.classList.add('tweet-head');
+                const avatar = head.querySelector('img');
+                if (avatar) avatar.classList.add('avatar');
+                const last = bq.lastElementChild;
+                if (last && last.tagName === 'P' && last.textContent.trim() === 'Artículo') last.classList.add('tweet-label');
+            });
+            root.querySelectorAll('pre').forEach(pre => {
+                const btn = document.createElement('button');
+                btn.className = 'copy-code';
+                btn.type = 'button';
+                btn.textContent = 'Copiar';
+                btn.addEventListener('click', async () => {
+                    try {
+                        await navigator.clipboard.writeText(pre.querySelector('code')?.textContent || pre.textContent);
+                        btn.textContent = 'Copiado';
+                    } catch { btn.textContent = 'No se pudo'; }
+                    setTimeout(() => { btn.textContent = 'Copiar'; }, 1500);
+                });
+                const wrap = document.createElement('div');
+                wrap.className = 'code-wrap';
+                pre.replaceWith(wrap);
+                wrap.append(btn, pre);
+            });
+        }
         
         // Remember the replies toggle (share.html reads it too)
         const repliesBox = document.getElementById('with-replies');

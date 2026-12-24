@@ -7,10 +7,20 @@ object TextCleaner {
     private val url = Regex("https?://\\S+|\\bpic\\.x\\.com/\\S+")
     private val emphasis = Regex("(\\*\\*|__|\\*|_|`)")
     private val metaLine = Regex("^\\*[^*]+\\*\\s*·\\s*\\[.*")
-    private val listMarker = Regex("^(?:[-*+]|\\d+[.)])\\s+")
+    private val listMarker = Regex("^(?:[-*+]|\\d+[.)])\\s+(?:\\[[ xX]]\\s+)?")
     private val spaces = Regex("[ \\t]+")
     private val quotePrefix = Regex("^(?:>\\s?)+")
-    private val replyHeader = Regex("^\\*\\*(.+?)\\*\\*\\s*\\(@(\\w+)\\).*$")
+    private val replyHeader = Regex("^\\*\\*(.+?)\\*\\*\\s*\\(@\\w+\\)(.*)$")
+    private val tweetHeader = Regex("^\\*\\*(.+?)\\*\\*\\s*\\[@\\w+]\\([^)]*\\).*$")
+    private val seeOnX = Regex("^\\[Ver en X]\\([^)]*\\)$")
+    private val diagramLine = Regex("\\S {3,}\\S|^ {3,}\\S|[-=+]{4,}|[│┌┐└┘├┤┬┴┼─═║]")
+
+    /** ASCII/box diagrams: columns matter, so no wrapping on screen and no reading aloud. */
+    fun isDiagram(text: String): Boolean {
+        val lines = text.lines().filter { it.isNotBlank() }
+        if (lines.isEmpty()) return false
+        return lines.count { diagramLine.containsMatchIn(it) } * 3 >= lines.size
+    }
 
     fun forSpeech(a: Article): String {
         val out = StringBuilder()
@@ -25,8 +35,25 @@ object TextCleaner {
             para.clear()
         }
 
+        var code: StringBuilder? = null
         for (raw in a.content.lineSequence()) {
             var line = raw.trim()
+            if (line.startsWith("```")) {
+                val c = code
+                if (c == null) { flush(); code = StringBuilder() }
+                else {
+                    // Read prompts and templates as plain text; a diagram can't be spoken.
+                    if (!isDiagram(c.toString())) {
+                        c.lineSequence().map { inline(it.trim().trimStart('#', '-', '>').trim()) }
+                            .filter { it.isNotBlank() && it != "---" }
+                            .forEach { out.append(sentence(it)).append("\n") }
+                        out.append("\n")
+                    }
+                    code = null
+                }
+                continue
+            }
+            code?.let { it.append(raw).append('\n'); continue }
             if (line.isEmpty() || line == "---" || line == "***") { flush(); continue }
             if (metaLine.containsMatchIn(line)) continue
             line = image.replace(line, "")
@@ -40,12 +67,24 @@ object TextCleaner {
                 continue
             }
             if (line.startsWith(">")) {
+                val depth = quotePrefix.find(line)!!.value.count { it == '>' }
                 line = quotePrefix.replace(line, "").trim()
+                val tweet = tweetHeader.matchEntire(line)
+                if (tweet != null) {
+                    flush()
+                    out.append(if (depth > 1) "Que cita a " else "Tweet citado de ")
+                        .append(sentence(inline(tweet.groupValues[1]))).append("\n\n")
+                    continue
+                }
+                if (line == "Artículo") continue
                 if (line.isEmpty()) { flush(); continue }
+                if (seeOnX.matches(line)) continue
                 val reply = replyHeader.matchEntire(line)
                 if (reply != null) {
                     flush()
-                    out.append("Responde ").append(sentence(inline(reply.groupValues[1]))).append("\n\n")
+                    val quoted = reply.groupValues[2].contains("tweet citado")
+                    out.append(if (quoted) "Tweet citado de " else "Responde ")
+                        .append(sentence(inline(reply.groupValues[1]))).append("\n\n")
                     continue
                 }
             }
