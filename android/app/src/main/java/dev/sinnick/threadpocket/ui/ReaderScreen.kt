@@ -1,5 +1,12 @@
 package dev.sinnick.threadpocket.ui
 
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import dev.sinnick.threadpocket.data.TextCleaner
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import android.content.Intent
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -363,10 +370,33 @@ sealed interface Block {
     data class Para(val text: String) : Block
     data class Image(val url: String) : Block
     data class Quote(val text: String) : Block
+    /** A fenced ``` block: prompts, templates, ASCII diagrams. [text] keeps its indentation. */
+    data class Code(val text: String, val diagram: Boolean) : Block
     /** A reply saved with the thread; [depth] 1 answers the author, 2 answers that reply, etc. */
     data class Reply(val depth: Int, val name: String, val handle: String, val meta: String, val text: String) : Block
+    /** A quoted tweet card (articles embed them); [quoted] is the tweet it quotes, if any. */
+    data class Tweet(
+        val name: String, val handle: String, val url: String, val date: String, val avatar: String?,
+        val text: String, val images: List<String>, val quoted: Tweet?,
+    ) : Block
     data class Item(val marker: String, val text: String) : Block
     data object Rule : Block
+}
+
+/** Collects a quoted tweet's lines: "> ![](avatar) **Name** [@handle](url) · date", text, "> ![](img)". */
+private class TweetBuilder(val depth: Int, val name: String, val handle: String, val url: String, val date: String, val avatar: String?) {
+    val text = StringBuilder()
+    val images = mutableListOf<String>()
+    var quoted: TweetBuilder? = null
+    fun add(body: String) {
+        val img = imageOnly.matchEntire(body)
+        when {
+            img != null -> images += img.groupValues[1]
+            body.isEmpty() -> if (text.isNotEmpty()) text.append("\n\n")
+            else -> text.append(if (text.isEmpty() || text.endsWith("\n")) "" else "\n").append(body)
+        }
+    }
+    fun build(): Block.Tweet = Block.Tweet(name, handle, url, date, avatar, text.toString().trim(), images.toList(), quoted?.build())
 }
 
 fun parseMarkdown(md: String, skipImage: String? = null): List<Block> {
@@ -377,23 +407,54 @@ fun parseMarkdown(md: String, skipImage: String? = null): List<Block> {
     // Reply being collected: "> **Name** (@handle) · meta" then "> text" lines at the same depth.
     var reply: Block.Reply? = null
     val replyText = StringBuilder()
+    var tweet: TweetBuilder? = null
     fun flushReply() {
         reply?.let { out += it.copy(text = replyText.toString().trim()) }
         reply = null; replyText.clear()
+        tweet?.let { out += it.build() }
+        tweet = null
     }
     fun flush() {
         flushReply()
         if (para.isNotEmpty()) { out += Block.Para(para.joinToString("\n")); para.clear() }
     }
+    var code: StringBuilder? = null
     for (raw in md.lineSequence()) {
         val line = raw.trimEnd()
         val t = line.trim()
+        if (t.startsWith("```")) {
+            val c = code
+            if (c == null) { flush(); code = StringBuilder() }
+            else {
+                val text = c.toString().trimEnd('\n')
+                if (text.isNotBlank()) out += Block.Code(text, TextCleaner.isDiagram(text))
+                code = null
+            }
+            continue
+        }
+        code?.let { it.append(line).append('\n'); continue }
         if (t.startsWith(">")) {
             val prefix = quotePrefix.find(t)!!.value
             val depth = prefix.count { it == '>' }
             val body = t.substring(prefix.length).trim()
             val header = replyHeader.matchEntire(body)
+            val tweetHead = tweetHeader.matchEntire(body)
+            val current = tweet
             when {
+                tweetHead != null -> {
+                    val (avatar, name, handle, url, date) = tweetHead.destructured
+                    val b = TweetBuilder(depth, name, handle, url, date.trim(), avatar.ifEmpty { null })
+                    if (current != null && depth == current.depth + 1 && current.quoted == null) current.quoted = b
+                    else { flush(); tweet = b }
+                }
+                current != null -> {
+                    val inner = current.quoted
+                    when (depth) {
+                        current.depth -> if (inner == null) current.add(body)
+                        inner?.depth -> inner.add(body)
+                        else -> {}
+                    }
+                }
                 header != null -> {
                     flush()
                     val (name, handle, meta) = header.destructured
@@ -407,7 +468,7 @@ fun parseMarkdown(md: String, skipImage: String? = null): List<Block> {
             }
             continue
         }
-        if (reply != null) flushReply()
+        if (reply != null || tweet != null) flushReply()
         when {
             t.isEmpty() -> flush()
             t == "---" || t == "***" -> { flush(); if (out.isNotEmpty() && out.last() != Block.Rule) out += Block.Rule }
@@ -423,7 +484,14 @@ fun parseMarkdown(md: String, skipImage: String? = null): List<Block> {
                 val url = Regex("\\(([^)\\s]+)\\)").find(t)!!.groupValues[1]
                 if (url != skipImage) out += Block.Image(url) // the cover is already shown in the header
             }
-            Regex("^[-*+]\\s+").containsMatchIn(t) -> { flush(); out += Block.Item("•", t.replaceFirst(Regex("^[-*+]\\s+"), "")) }
+            Regex("^[-*+]\\s+").containsMatchIn(t) -> {
+                flush()
+                val item = t.replaceFirst(Regex("^[-*+]\\s+"), "")
+                // Task lists ("- [ ] do this") get a box instead of a bullet.
+                val task = Regex("^\\[([ xX])]\\s+").find(item)
+                out += if (task != null) Block.Item(if (task.groupValues[1] == " ") "☐" else "☑", item.substring(task.range.last + 1))
+                else Block.Item("•", item)
+            }
             Regex("^\\d+[.)]\\s+").containsMatchIn(t) -> {
                 flush(); n = if (out.lastOrNull() is Block.Item) n + 1 else 1
                 out += Block.Item("$n.", t.replaceFirst(Regex("^\\d+[.)]\\s+"), ""))
@@ -436,6 +504,8 @@ fun parseMarkdown(md: String, skipImage: String? = null): List<Block> {
     return out
 }
 
+private val imageOnly = Regex("^!\\[[^]]*]\\(([^)\\s]+)\\)$")
+private val tweetHeader = Regex("^(?:!\\[[^]]*]\\(([^)\\s]+)\\)\\s*)?\\*\\*(.+?)\\*\\*\\s*\\[@(\\w+)]\\(([^)\\s]+)\\)\\s*(?:·\\s*(.*))?$")
 private val quotePrefix = Regex("^(?:>\\s?)+")
 private val replyHeader = Regex("^\\*\\*(.+?)\\*\\*\\s*\\(@(\\w+)\\)(.*)$")
 
@@ -472,6 +542,23 @@ private fun BlockView(b: Block, link: androidx.compose.ui.graphics.Color) {
             b.url, null, Modifier.fillMaxWidth().padding(vertical = 10.dp).clip(RoundedCornerShape(10.dp)),
             contentScale = ContentScale.FillWidth,
         )
+        is Block.Code -> Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        ) {
+            val style = MaterialTheme.typography.bodySmall.copy(
+                fontFamily = FontFamily.Monospace, fontSize = if (b.diagram) 11.sp else 13.sp,
+                lineHeight = if (b.diagram) 15.sp else 19.sp,
+            )
+            // Diagrams keep their columns and scroll sideways; prompts and templates wrap.
+            if (b.diagram) {
+                Box(Modifier.horizontalScroll(rememberScrollState()).padding(14.dp)) {
+                    Text(b.text, style = style, softWrap = false)
+                }
+            } else {
+                SelectionContainer { Text(b.text, style = style, modifier = Modifier.padding(14.dp)) }
+            }
+        }
         is Block.Quote -> Row(Modifier.padding(vertical = 8.dp)) {
             Box(Modifier.width(3.dp).height(24.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.primary))
             Text(
@@ -479,6 +566,7 @@ private fun BlockView(b: Block, link: androidx.compose.ui.graphics.Color) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp),
             )
         }
+        is Block.Tweet -> TweetCard(b, link, nested = false)
         is Block.Reply -> Row(
             Modifier.padding(start = (16 * (b.depth - 1)).dp, top = if (b.depth == 1) 14.dp else 6.dp, bottom = 4.dp)
                 .height(IntrinsicSize.Min),
@@ -508,5 +596,55 @@ private fun BlockView(b: Block, link: androidx.compose.ui.graphics.Color) {
             Text(inline(b.text, link), style = body)
         }
         Block.Rule -> HorizontalDivider(Modifier.padding(vertical = 14.dp))
+    }
+}
+
+@Composable
+private fun TweetCard(t: Block.Tweet, link: Color, nested: Boolean) {
+    val uri = LocalUriHandler.current
+    Surface(
+        shape = RoundedCornerShape(if (nested) 12.dp else 16.dp),
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().padding(vertical = if (nested) 0.dp else 10.dp),
+    ) {
+        Column(Modifier.clickable { runCatching { uri.openUri(t.url) } }.padding(if (nested) 12.dp else 14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (t.avatar != null) {
+                    AsyncImage(
+                        t.avatar, null, Modifier.size(if (nested) 22.dp else 32.dp).clip(CircleShape),
+                        contentScale = ContentScale.Crop,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)) { append(t.name) }
+                        append("  @${t.handle}")
+                        if (t.date.isNotEmpty()) append(" · ${t.date}")
+                    },
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (t.text.isNotEmpty()) {
+                Text(
+                    inline(t.text, link),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = if (nested) 14.sp else 15.sp, lineHeight = if (nested) 20.sp else 22.sp),
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+            for (img in t.images) {
+                AsyncImage(
+                    img, null,
+                    Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(max = 360.dp).clip(RoundedCornerShape(12.dp)),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+            t.quoted?.let {
+                Spacer(Modifier.height(10.dp))
+                TweetCard(it, link, nested = true)
+            }
+        }
     }
 }
