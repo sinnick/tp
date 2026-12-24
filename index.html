@@ -647,6 +647,24 @@
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <script>
         const API_BASE = '/tp/api';
+        const CLAVE_KEY = 'thread-pocket-clave';
+
+        // Guardar y borrar piden clave: se ingresa una vez por dispositivo y queda guardada.
+        async function apiWrite(path, options) {
+            const send = () => fetch(API_BASE + path, {
+                ...options,
+                headers: { ...options.headers, Authorization: 'Bearer ' + (localStorage.getItem(CLAVE_KEY) || '') }
+            });
+            let res = await send();
+            if (res.status === 401) {
+                const clave = prompt('Clave de Thread Pocket:');
+                if (!clave) throw new Error('Hace falta la clave');
+                localStorage.setItem(CLAVE_KEY, encodeURIComponent(clave.trim()));
+                res = await send();
+                if (res.status === 401) localStorage.removeItem(CLAVE_KEY);
+            }
+            return res;
+        }
         const BASE = '/tp';
         const CACHE_KEY = 'thread-pocket-threads';
         const SYNC_KEY = 'thread-pocket-last-sync';
@@ -838,7 +856,7 @@
             showStatus(replies ? 'Obteniendo thread y respuestas (puede tardar un minuto)...' : 'Obteniendo thread...', 'loading');
             
             try {
-                const res = await fetch(API_BASE + '/save', {
+                const res = await apiWrite('/save', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ url, replies })
@@ -874,12 +892,13 @@
             if (!confirm('¿Eliminar este artículo?')) return;
             
             try {
-                await fetch(API_BASE + '/threads/' + encodeURIComponent(filename), {
+                const res = await apiWrite('/threads/' + encodeURIComponent(filename), {
                     method: 'DELETE'
                 });
+                if (!res.ok && res.status !== 404) throw new Error((await res.json()).error);
                 syncThreads();
             } catch (err) {
-                showStatus('❌ Error al eliminar', 'error');
+                showStatus('❌ ' + (err.message || 'Error al eliminar'), 'error');
             }
         }
         

@@ -118,6 +118,9 @@ Android Auto's developer settings (tap the version 10 times to unlock them).
 
 ## API
 
+Saving and deleting require the `TP_CLAVE` value from `.env`, sent as `Authorization: Bearer <clave>`.
+The Android app sends it in its server URL instead: `https://your-host/tp/api/k/<clave>`.
+
 - `GET /threads` - List saved threads
 - `POST /save` - Save a thread (`{"url": "..."}`)
 - `DELETE /threads/:filename` - Delete a thread
