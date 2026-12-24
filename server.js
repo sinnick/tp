@@ -4,6 +4,7 @@
 
 const http = require('http');
 const { execSync } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { buildConversation, repliesMarkdown } = require('./conversation');
@@ -15,6 +16,16 @@ const THREADS_DIR = path.join(__dirname, 'threads');
 // Load env
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 
+// Saving and deleting need TP_CLAVE (.env). Without it configured, writes stay closed.
+// Two ways to send it: "Authorization: Bearer <clave>", or inside the URL as /k/<clave>/api/...,
+// which is what the Android app uses (its server URL is editable, its headers are not).
+function claveOk(given) {
+    const expected = process.env.TP_CLAVE;
+    if (!expected || !given) return false;
+    const hash = s => crypto.createHash('sha256').update(s).digest();
+    return crypto.timingSafeEqual(hash(given), hash(expected));
+}
+
 const server = http.createServer((req, res) => {
     // CORS headers
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -24,6 +35,18 @@ const server = http.createServer((req, res) => {
     if (req.method === 'OPTIONS') {
         res.writeHead(200);
         res.end();
+        return;
+    }
+
+    let clave = (req.headers.authorization || '').replace(/^Bearer /, '');
+    const inUrl = req.url.match(/^\/k\/([^/]+)\/api(\/.*)$/);
+    if (inUrl) {
+        clave = inUrl[1];
+        req.url = inUrl[2];
+    }
+    if ((inUrl || req.method !== 'GET') && !claveOk(clave)) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Clave incorrecta o faltante. Recargá la página e ingresala.' }));
         return;
     }
 

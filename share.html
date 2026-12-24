@@ -90,6 +90,24 @@
 
     <script>
         const API_BASE = '/tp/api';
+        const CLAVE_KEY = 'thread-pocket-clave';
+
+        // Guardar y borrar piden clave: se ingresa una vez por dispositivo y queda guardada.
+        async function apiWrite(path, options) {
+            const send = () => fetch(API_BASE + path, {
+                ...options,
+                headers: { ...options.headers, Authorization: 'Bearer ' + (localStorage.getItem(CLAVE_KEY) || '') }
+            });
+            let res = await send();
+            if (res.status === 401) {
+                const clave = prompt('Clave de Thread Pocket:');
+                if (!clave) throw new Error('Hace falta la clave');
+                localStorage.setItem(CLAVE_KEY, encodeURIComponent(clave.trim()));
+                res = await send();
+                if (res.status === 401) localStorage.removeItem(CLAVE_KEY);
+            }
+            return res;
+        }
         
         async function handleShare() {
             const params = new URLSearchParams(window.location.search);
@@ -113,7 +131,7 @@
             }
             
             try {
-                const res = await fetch(API_BASE + '/save', {
+                const res = await apiWrite('/save', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ url, replies: localStorage.getItem('thread-pocket-replies') === '1' })
